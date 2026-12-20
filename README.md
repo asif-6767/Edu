@@ -90,9 +90,8 @@ The workflow at `.github/workflows/android-build.yml`:
 
 ### Optional Signed Release Build Secrets
 Add these repository secrets in GitHub → Settings → Secrets and variables → Actions before running a manual `workflow_dispatch`:
-- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_BASE64` (upload keystore using key alias `upload`)
 - `ANDROID_KEYSTORE_PASSWORD`
-- `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
 Never commit `.jks` / `.keystore` files, `.env`, or signing passwords to Git.
