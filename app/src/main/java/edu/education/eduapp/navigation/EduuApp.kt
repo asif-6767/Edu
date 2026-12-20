@@ -650,101 +650,106 @@ private fun AdminShell(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets.navigationBars
-    ) { _ ->
-        val courseToManage = managingCourse
-        if (courseToManage != null) {
-            val allFolders by remember(courseToManage.id) {
-                adminVm.observeCourseFolders(courseToManage.id)
-            }.collectAsStateWithLifecycle(initialValue = emptyList())
-            val allLessons by remember(courseToManage.id) {
-                adminVm.observeCourseLessons(courseToManage.id)
-            }.collectAsStateWithLifecycle(initialValue = emptyList())
-            val allMaterials by remember(courseToManage.id) {
-                adminVm.observeCourseMaterials(courseToManage.id)
-            }.collectAsStateWithLifecycle(initialValue = emptyList())
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            val courseToManage = managingCourse
+            if (courseToManage != null) {
+                val allFolders by remember(courseToManage.id) {
+                    adminVm.observeCourseFolders(courseToManage.id)
+                }.collectAsStateWithLifecycle(initialValue = emptyList())
+                val allLessons by remember(courseToManage.id) {
+                    adminVm.observeCourseLessons(courseToManage.id)
+                }.collectAsStateWithLifecycle(initialValue = emptyList())
+                val allMaterials by remember(courseToManage.id) {
+                    adminVm.observeCourseMaterials(courseToManage.id)
+                }.collectAsStateWithLifecycle(initialValue = emptyList())
 
-            AdminContentManagerScreen(
-                course = courseToManage,
-                allFolders = allFolders,
-                allLessons = allLessons,
-                allMaterials = allMaterials,
-                onSaveFolder = { fId, parentId, title, desc, thumb, order, pub, onDone ->
-                    adminVm.saveFolder(courseToManage.id, fId, parentId, title, desc, thumb, order, pub, onDone)
-                },
-                onDeleteFolderSubtree = { fId -> adminVm.deleteFolderSubtree(courseToManage.id, fId) },
-                onSaveLesson = { lId, fId, title, yt, thumb, desc, order, pub, onDone ->
-                    adminVm.saveLesson(courseToManage.id, lId, fId, title, yt, thumb, desc, order, pub, onDone)
-                },
-                onDeleteLesson = { lId -> adminVm.deleteLesson(courseToManage.id, lId) },
-                onSaveMaterial = { mId, fId, title, url, desc, order, pub, onDone ->
-                    adminVm.saveMaterial(courseToManage.id, mId, fId, title, url, desc, order, pub, onDone)
-                },
-                onDeleteMaterial = { mId -> adminVm.deleteMaterial(courseToManage.id, mId) },
-                onBack = { managingCourse = null }
-            )
-            return@Scaffold
-        }
+                AdminContentManagerScreen(
+                    course = courseToManage,
+                    allFolders = allFolders,
+                    allLessons = allLessons,
+                    allMaterials = allMaterials,
+                    onSaveFolder = { fId, parentId, title, desc, thumb, order, pub, onDone ->
+                        adminVm.saveFolder(courseToManage.id, fId, parentId, title, desc, thumb, order, pub, onDone)
+                    },
+                    onDeleteFolderSubtree = { fId -> adminVm.deleteFolderSubtree(courseToManage.id, fId) },
+                    onSaveLesson = { lId, fId, title, yt, thumb, desc, order, pub, onDone ->
+                        adminVm.saveLesson(courseToManage.id, lId, fId, title, yt, thumb, desc, order, pub, onDone)
+                    },
+                    onDeleteLesson = { lId -> adminVm.deleteLesson(courseToManage.id, lId) },
+                    onSaveMaterial = { mId, fId, title, url, desc, order, pub, onDone ->
+                        adminVm.saveMaterial(courseToManage.id, mId, fId, title, url, desc, order, pub, onDone)
+                    },
+                    onDeleteMaterial = { mId -> adminVm.deleteMaterial(courseToManage.id, mId) },
+                    onBack = { managingCourse = null }
+                )
+            } else {
+                when (activeModule) {
+                    AdminModule.OVERVIEW -> AdminDashboardScreen(
+                        adminRecord = adminRecord,
+                        statsState = statsState,
+                        onRefreshStats = { adminVm.refreshStats() },
+                        onOpenModule = { activeModule = it },
+                        onSwitchToStudent = onSwitchToStudent
+                    )
 
-        when (activeModule) {
-            AdminModule.OVERVIEW -> AdminDashboardScreen(
-                adminRecord = adminRecord,
-                statsState = statsState,
-                onRefreshStats = { adminVm.refreshStats() },
-                onOpenModule = { activeModule = it },
-                onSwitchToStudent = onSwitchToStudent
-            )
+                    AdminModule.BANNERS -> AdminBannersScreen(
+                        bannersState = bannersState,
+                        courses = (coursesState as? UiState.Success)?.data ?: emptyList(),
+                        onSaveBanner = { id, t, d, i, tt, tv, o, a, done ->
+                            adminVm.saveBanner(id, t, d, i, tt, tv, o, a, done)
+                        },
+                        onDeleteBanner = { adminVm.deleteBanner(it) },
+                        onBack = { activeModule = AdminModule.OVERVIEW }
+                    )
 
-            AdminModule.BANNERS -> AdminBannersScreen(
-                bannersState = bannersState,
-                courses = (coursesState as? UiState.Success)?.data ?: emptyList(),
-                onSaveBanner = { id, t, d, i, tt, tv, o, a, done ->
-                    adminVm.saveBanner(id, t, d, i, tt, tv, o, a, done)
-                },
-                onDeleteBanner = { adminVm.deleteBanner(it) },
-                onBack = { activeModule = AdminModule.OVERVIEW }
-            )
+                    AdminModule.COURSES -> AdminCoursesScreen(
+                        coursesState = coursesState,
+                        onSaveCourse = { id, t, sd, d, c, th, f, o, p, done ->
+                            adminVm.saveCourse(id, t, sd, d, c, th, f, o, p, done)
+                        },
+                        onDeleteCourse = { adminVm.deleteCourse(it) },
+                        onManageContent = { managingCourse = it },
+                        onBack = { activeModule = AdminModule.OVERVIEW }
+                    )
 
-            AdminModule.COURSES -> AdminCoursesScreen(
-                coursesState = coursesState,
-                onSaveCourse = { id, t, sd, d, c, th, f, o, p, done ->
-                    adminVm.saveCourse(id, t, sd, d, c, th, f, o, p, done)
-                },
-                onDeleteCourse = { adminVm.deleteCourse(it) },
-                onManageContent = { managingCourse = it },
-                onBack = { activeModule = AdminModule.OVERVIEW }
-            )
+                    AdminModule.STUDENTS -> AdminStudentsScreen(
+                        studentsState = studentsState,
+                        onLoadEnrollments = { id, cb -> adminVm.loadStudentEnrollments(id, cb) },
+                        onSetBanned = { id, banned -> adminVm.setUserBanned(id, banned) },
+                        onBack = { activeModule = AdminModule.OVERVIEW }
+                    )
 
-            AdminModule.STUDENTS -> AdminStudentsScreen(
-                studentsState = studentsState,
-                onLoadEnrollments = { id, cb -> adminVm.loadStudentEnrollments(id, cb) },
-                onSetBanned = { id, banned -> adminVm.setUserBanned(id, banned) },
-                onBack = { activeModule = AdminModule.OVERVIEW }
-            )
+                    AdminModule.ADMINS -> AdminRolesScreen(
+                        isOwner = adminRecord.isOwnerRole,
+                        adminsState = adminsState,
+                        onSaveAdmin = { uidTarget, email, name, role, active, isUpdate, done ->
+                            adminVm.saveAdmin(uidTarget, email, name, role, active, isUpdate, done)
+                        },
+                        onRemoveAdmin = { adminVm.removeAdmin(it) },
+                        onBack = { activeModule = AdminModule.OVERVIEW }
+                    )
 
-            AdminModule.ADMINS -> AdminRolesScreen(
-                isOwner = adminRecord.isOwnerRole,
-                adminsState = adminsState,
-                onSaveAdmin = { uidTarget, email, name, role, active, isUpdate, done ->
-                    adminVm.saveAdmin(uidTarget, email, name, role, active, isUpdate, done)
-                },
-                onRemoveAdmin = { adminVm.removeAdmin(it) },
-                onBack = { activeModule = AdminModule.OVERVIEW }
-            )
+                    AdminModule.ANNOUNCEMENTS -> AdminAnnouncementsScreen(
+                        announcementsState = announcementsState,
+                        onSave = { id, t, b, c, p, done ->
+                            adminVm.saveAnnouncement(id, t, b, c, p, done)
+                        },
+                        onDelete = { adminVm.deleteAnnouncement(it) },
+                        onBack = { activeModule = AdminModule.OVERVIEW }
+                    )
 
-            AdminModule.ANNOUNCEMENTS -> AdminAnnouncementsScreen(
-                announcementsState = announcementsState,
-                onSave = { id, t, b, c, p, done ->
-                    adminVm.saveAnnouncement(id, t, b, c, p, done)
-                },
-                onDelete = { adminVm.deleteAnnouncement(it) },
-                onBack = { activeModule = AdminModule.OVERVIEW }
-            )
-
-            AdminModule.SETTINGS -> AdminSettingsScreen(
-                initialSettings = settings,
-                onSave = { adminVm.saveSettings(it) },
-                onBack = { activeModule = AdminModule.OVERVIEW }
-            )
+                    AdminModule.SETTINGS -> AdminSettingsScreen(
+                        initialSettings = settings,
+                        onSave = { adminVm.saveSettings(it) },
+                        onBack = { activeModule = AdminModule.OVERVIEW }
+                    )
+                }
+            }
         }
     }
 }
