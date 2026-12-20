@@ -1,9 +1,7 @@
 package edu.education.eduapp.repository
 
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -15,6 +13,7 @@ import edu.education.eduapp.data.AppSettings
 import edu.education.eduapp.data.Banner
 import edu.education.eduapp.data.Course
 import edu.education.eduapp.data.CourseFolder
+import edu.education.eduapp.data.EduuFirebaseInitializer
 import edu.education.eduapp.data.Enrollment
 import edu.education.eduapp.data.OperationType
 import edu.education.eduapp.data.PdfMaterial
@@ -28,16 +27,16 @@ import kotlinx.coroutines.tasks.await
 
 class EduuRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = EduuFirebaseInitializer.getAuth()
 ) {
     private val estimate = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
 
     // ---- Auth Profile & Admin Role ----
-    suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit> {
+    suspend fun ensureUserProfile(user: FirebaseUser, fullNameOverride: String? = null): Result<Unit> {
         val path = "users/${user.uid}"
         return try {
             val uid = requireUserId()
@@ -45,7 +44,9 @@ class EduuRepository(
             val ref = db.collection("users").document(uid)
             val snap = ref.get().await()
             if (!snap.exists()) {
-                val displayName = user.displayName?.trim().takeUnless { it.isNullOrBlank() } ?: "Student"
+                val displayName = fullNameOverride?.trim().takeUnless { it.isNullOrBlank() }
+                    ?: user.displayName?.trim().takeUnless { it.isNullOrBlank() }
+                    ?: "Student"
                 val email = user.email?.trim().takeUnless { it.isNullOrBlank() } ?: "user@eduu.app"
                 val payload = mapOf(
                     "userId" to uid,
@@ -54,6 +55,8 @@ class EduuRepository(
                     "photoUrl" to (user.photoUrl?.toString()?.take(600) ?: ""),
                     "phone" to "",
                     "bio" to "",
+                    "role" to "student",
+                    "status" to "active",
                     "banned" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()

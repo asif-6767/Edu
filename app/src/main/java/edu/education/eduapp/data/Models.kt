@@ -22,6 +22,8 @@ data class UserProfile(
     val photoUrl: String = "",
     val phone: String = "",
     val bio: String = "",
+    val role: String = "student",
+    val status: String = "active",
     val banned: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

@@ -71,6 +71,8 @@ service cloud.firestore {
         isOptionalString(data, 'photoUrl', 600) &&
         isOptionalString(data, 'phone', 40) &&
         isOptionalString(data, 'bio', 400) &&
+        (!('role' in data) || data.role == 'student') &&
+        (!('status' in data) || data.status in ['active', 'banned']) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -193,9 +195,11 @@ service cloud.firestore {
         isValidId(userId) &&
         isOwnerUid(userId) &&
         incoming().userId == request.auth.uid &&
+        incoming().role == 'student' &&
+        incoming().status == 'active' &&
         incoming().banned == false &&
-        incoming().keys().hasAll(['userId', 'name', 'email', 'banned', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'name', 'email', 'photoUrl', 'phone', 'bio', 'banned', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasAll(['userId', 'name', 'email', 'role', 'status', 'banned', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'email', 'photoUrl', 'phone', 'bio', 'role', 'status', 'banned', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -204,14 +208,14 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().email == existing().email &&
         incoming().createdAt == existing().createdAt && (
-          // Student self-edit: cannot modify banned/email/userId/createdAt
+          // Student self-edit: cannot modify role/status/banned/email/userId/createdAt
           (isOwnerUid(userId) &&
             isNotBanned() &&
             incoming().banned == existing().banned &&
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl', 'phone', 'bio', 'updatedAt'])) ||
-          // Admin management: can toggle banned status and update profile metadata
+          // Admin management: can toggle banned/status and update profile metadata (never role)
           (isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['banned', 'name', 'phone', 'bio', 'updatedAt']))
+            incoming().diff(existing()).affectedKeys().hasOnly(['banned', 'status', 'name', 'phone', 'bio', 'updatedAt']))
         );
 
       allow delete: if false;

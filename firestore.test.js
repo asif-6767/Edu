@@ -74,6 +74,8 @@ async function seedRolesAndCourse() {
       photoUrl: "",
       phone: "01700000000",
       bio: "SSC Candidate",
+      role: "student",
+      status: "active",
       banned: false,
       createdAt: ts,
       updatedAt: ts,
@@ -82,6 +84,8 @@ async function seedRolesAndCourse() {
       userId: BANNED_UID,
       name: "Banned User",
       email: "banned@eduu.app",
+      role: "student",
+      status: "banned",
       banned: true,
       createdAt: ts,
       updatedAt: ts,
@@ -165,12 +169,28 @@ test("User profile isolation and privilege escalation prevention", async () => {
   const ts = nowPast(2000);
   const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
 
-  // Can create own profile with banned=false
+  // Cannot register as admin
+  await assertFails(
+    otherDb.collection("users").doc(OTHER_UID).set({
+      userId: OTHER_UID,
+      name: "Karim",
+      email: "karim@eduu.app",
+      role: "admin",
+      status: "active",
+      banned: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Can create own profile with role=student, status=active, banned=false
   await assertSucceeds(
     otherDb.collection("users").doc(OTHER_UID).set({
       userId: OTHER_UID,
       name: "Karim",
       email: "karim@eduu.app",
+      role: "student",
+      status: "active",
       banned: false,
       createdAt: ts,
       updatedAt: ts,
@@ -180,10 +200,16 @@ test("User profile isolation and privilege escalation prevention", async () => {
   // Cannot read another user's profile
   await assertFails(otherDb.collection("users").doc(STUDENT_UID).get());
 
-  // Cannot self-unban or change email
+  // Cannot self-ban, change status, or change role
   await assertFails(
     otherDb.collection("users").doc(OTHER_UID).update({
       banned: true,
+      updatedAt: nowPast(500),
+    })
+  );
+  await assertFails(
+    otherDb.collection("users").doc(OTHER_UID).update({
+      role: "admin",
       updatedAt: nowPast(500),
     })
   );
@@ -405,6 +431,7 @@ test("Admin can manage courses, banners, announcements, settings, and ban status
   await assertSucceeds(
     adminDb.collection("users").doc(STUDENT_UID).update({
       banned: true,
+      status: "banned",
       updatedAt: nowPast(500),
     })
   );

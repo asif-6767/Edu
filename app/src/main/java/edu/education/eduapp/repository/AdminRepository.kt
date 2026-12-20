@@ -1,8 +1,6 @@
 package edu.education.eduapp.repository
 
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -15,6 +13,7 @@ import edu.education.eduapp.data.AppSettings
 import edu.education.eduapp.data.Banner
 import edu.education.eduapp.data.Course
 import edu.education.eduapp.data.CourseFolder
+import edu.education.eduapp.data.EduuFirebaseInitializer
 import edu.education.eduapp.data.Enrollment
 import edu.education.eduapp.data.OperationType
 import edu.education.eduapp.data.PdfMaterial
@@ -29,13 +28,13 @@ import kotlinx.coroutines.tasks.await
 
 class AdminRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = EduuFirebaseInitializer.getAuth()
 ) {
     private val estimate = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
-            ?: throw IllegalStateException("Admin must be signed in with Google.")
+            ?: throw IllegalStateException("Admin must be signed in.")
 
     // ---- Live Dashboard Statistics (Firestore count() aggregation — zero-cost Spark efficient) ----
     suspend fun fetchDashboardStats(): Result<AdminStats> {
@@ -521,6 +520,7 @@ class AdminRepository(
                 .update(
                     mapOf(
                         "banned" to banned,
+                        "status" to if (banned) "banned" else "active",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()

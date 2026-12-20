@@ -98,6 +98,7 @@ fun ProfileScreen(
     onDeleteDownloadedPdf: (DownloadedPdfEntity) -> Unit,
     onOpenAnnouncements: () -> Unit,
     onOpenAdminDashboard: () -> Unit,
+    onSendPasswordReset: (email: String, onDone: (Result<Unit>) -> Unit) -> Unit,
     onShowMessage: (String) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -415,7 +416,7 @@ fun ProfileScreen(
                         showEditDialog = true
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    ProfileMenuRow(Icons.Default.LockReset, "Change Password", "Manage password via your Google Account") {
+                    ProfileMenuRow(Icons.Default.LockReset, "Reset Password", "Send a password reset link to your email") {
                         showPasswordDialog = true
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -462,16 +463,40 @@ fun ProfileScreen(
     }
 
     if (showPasswordDialog) {
+        var sending by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { showPasswordDialog = false },
-            title = { Text("Password & Security") },
+            onDismissRequest = { if (!sending) showPasswordDialog = false },
+            title = { Text("Reset Password") },
             text = {
                 Text(
-                    "Your EDUU account is authenticated through Google Sign-In. To change your password or enable 2-Step Verification, visit your Google Account Security settings (myaccount.google.com/security)."
+                    if (displayEmail.isNotBlank()) {
+                        "Send a password reset email to $displayEmail? You can choose a new password from the link in your inbox."
+                    } else {
+                        "No email address is associated with this account."
+                    }
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showPasswordDialog = false }) { Text("Got it") }
+                Button(
+                    enabled = !sending && displayEmail.isNotBlank(),
+                    onClick = {
+                        sending = true
+                        onSendPasswordReset(displayEmail) { result ->
+                            sending = false
+                            showPasswordDialog = false
+                            result.onSuccess {
+                                onShowMessage("Password reset email sent to $displayEmail.")
+                            }.onFailure { err ->
+                                onShowMessage(err.message ?: "Could not send password reset email.")
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (sending) "Sending..." else "Send Reset Link")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !sending, onClick = { showPasswordDialog = false }) { Text("Cancel") }
             }
         )
     }

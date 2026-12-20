@@ -4,7 +4,12 @@
     <string name="exam_subtitle">Live mock tests, chapter quizzes, and instant rankings are coming soon.</string>
     <string name="enroll_now">Enroll Now</string>
     <string name="enrolled_watch_classes">এনরোল করার পর থেকে ক্লাস দেখুন</string>
-    <string name="sign_in_with_google">Continue with Google</string>
+    <string name="auth_login">Login</string>
+    <string name="auth_create_account">Create Account</string>
+    <string name="auth_forgot_password">Forgot Password</string>
+    <string name="auth_create_new_account">Create New Account</string>
+    <string name="auth_already_have_account">Already have an account? Login</string>
+    <string name="auth_send_reset_email">Send Reset Link</string>
     <string name="nav_home">Home</string>
     <string name="nav_courses">Courses</string>
     <string name="nav_exam">Exam</string>

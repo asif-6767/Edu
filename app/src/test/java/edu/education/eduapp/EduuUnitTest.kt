@@ -1,7 +1,7 @@
 package edu.education.eduapp
 
 import edu.education.eduapp.data.CourseFolder
-import edu.education.eduapp.repository.AdminRepository
+import edu.education.eduapp.ui.auth.AuthValidator
 import edu.education.eduapp.utils.MediaUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,5 +68,35 @@ class EduuUnitTest {
         assertEquals(setOf("ch1", "p1", "p2", "sub1"), result)
         assertFalse(result.contains("ch2"))
         assertTrue(result.contains("sub1"))
+    }
+
+    @Test
+    fun authValidator_validatesRegistrationInputs() {
+        val valid = AuthValidator.validateRegistration(
+            fullName = "Rahim Uddin",
+            email = "rahim@eduu.app",
+            password = "password123",
+            confirmPassword = "password123"
+        )
+        assertTrue(valid.isValid)
+
+        val invalid = AuthValidator.validateRegistration(
+            fullName = " ",
+            email = "not-an-email",
+            password = "123",
+            confirmPassword = "456"
+        )
+        assertFalse(invalid.isValid)
+        assertTrue(invalid.fullNameError != null)
+        assertTrue(invalid.emailError != null)
+        assertTrue(invalid.passwordError != null)
+        assertTrue(invalid.confirmPasswordError != null)
+    }
+
+    @Test
+    fun authValidator_validatesLoginInputs() {
+        assertTrue(AuthValidator.validateLogin("student@eduu.app", "secret1").isValid)
+        assertFalse(AuthValidator.validateLogin("bad-email", "").isValid)
+        assertFalse(AuthValidator.validateLogin("", "secret1").isValid)
     }
 }

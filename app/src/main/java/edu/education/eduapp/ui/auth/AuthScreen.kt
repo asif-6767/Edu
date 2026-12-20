@@ -1,5 +1,6 @@
 package edu.education.eduapp.ui.auth
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,25 +21,32 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.FolderCopy
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,50 +54,184 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.ui.theme.EduuEmerald
+import com.example.ui.theme.EduuEmeraldSoft
 import com.example.ui.theme.EduuInk
 import com.example.ui.theme.EduuInkLight
 import com.example.ui.theme.EduuPrimary
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import edu.education.eduapp.data.friendlyFirestoreMessage
+import edu.education.eduapp.repository.EduuRepository
 import edu.education.eduapp.ui.components.EduuLogoBadge
+import kotlinx.coroutines.launch
+
+private enum class AuthMode {
+    LOGIN, REGISTER, FORGOT_PASSWORD
+}
 
 @Composable
 fun AuthScreen(
+    auth: FirebaseAuth,
+    db: FirebaseFirestore,
+    onRegistrationStateChanged: (Boolean) -> Unit,
     onAuthSuccess: () -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val focusManager = LocalFocusManager.current
+    val repository = remember(db, auth) { EduuRepository(db = db, auth = auth) }
 
+    var mode by remember { mutableStateOf(AuthMode.LOGIN) }
+
+    // Shared / form state
+    var fullName by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var showConfirmPassword by remember { mutableStateOf(false) }
+
+    // Validation & feedback state
+    var fullNameError by remember { mutableStateOf<String?>(null) }
+    var emailError by remember { mutableStateOf<String?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var confirmPasswordError by remember { mutableStateOf<String?>(null) }
+    var bannerError by remember { mutableStateOf<String?>(null) }
+    var bannerSuccess by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        GoogleAuthHelper.attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Wait for interactive button tap */ }
+    fun clearErrorsAndMessages() {
+        fullNameError = null
+        emailError = null
+        passwordError = null
+        confirmPasswordError = null
+        bannerError = null
+        bannerSuccess = null
+    }
+
+    fun switchMode(next: AuthMode) {
+        clearErrorsAndMessages()
+        password = ""
+        confirmPassword = ""
+        showPassword = false
+        showConfirmPassword = false
+        mode = next
+    }
+
+    BackHandler(enabled = mode != AuthMode.LOGIN && !isLoading) {
+        switchMode(AuthMode.LOGIN)
+    }
+
+    fun submitLogin() {
+        clearErrorsAndMessages()
+        focusManager.clearFocus()
+        val validation = AuthValidator.validateLogin(email = email, password = password)
+        emailError = validation.emailError
+        passwordError = validation.passwordError
+        if (!validation.isValid) return
+
+        isLoading = true
+        scope.launch {
+            val result = EmailAuthHelper.signInWithEmail(
+                auth = auth,
+                email = email,
+                password = password
+            )
+            result.onSuccess {
+                isLoading = false
+                onAuthSuccess()
+            }.onFailure { err ->
+                isLoading = false
+                bannerError = err.message ?: "Login failed. Please check your credentials."
+            }
+        }
+    }
+
+    fun submitRegistration() {
+        clearErrorsAndMessages()
+        focusManager.clearFocus()
+        val validation = AuthValidator.validateRegistration(
+            fullName = fullName,
+            email = email,
+            password = password,
+            confirmPassword = confirmPassword
         )
+        fullNameError = validation.fullNameError
+        emailError = validation.emailError
+        passwordError = validation.passwordError
+        confirmPasswordError = validation.confirmPasswordError
+        if (!validation.isValid) return
+
+        isLoading = true
+        onRegistrationStateChanged(true)
+        scope.launch {
+            val authResult = EmailAuthHelper.registerWithEmail(
+                auth = auth,
+                fullName = fullName,
+                email = email,
+                password = password
+            )
+            authResult.onSuccess { user ->
+                val profileResult = repository.ensureUserProfile(
+                    user = user,
+                    fullNameOverride = fullName.trim()
+                )
+                profileResult.onFailure { profileErr ->
+                    // User account is created; still proceed, and AuthenticatedEduuShell will retry ensureProfileExists.
+                    bannerError = friendlyFirestoreMessage(
+                        profileErr,
+                        "Account created, but profile sync is pending."
+                    )
+                }
+                isLoading = false
+                onRegistrationStateChanged(false)
+                onAuthSuccess()
+            }.onFailure { err ->
+                isLoading = false
+                onRegistrationStateChanged(false)
+                bannerError = err.message ?: "Could not create account. Please try again."
+            }
+        }
+    }
+
+    fun submitPasswordReset() {
+        clearErrorsAndMessages()
+        focusManager.clearFocus()
+        val err = AuthValidator.validateEmailField(email)
+        emailError = err
+        if (err != null) return
+
+        isLoading = true
+        scope.launch {
+            val result = EmailAuthHelper.sendPasswordReset(auth = auth, email = email)
+            isLoading = false
+            result.onSuccess {
+                bannerSuccess = "Password reset link sent to ${email.trim()}. Check your inbox (and spam folder)."
+            }.onFailure { resetErr ->
+                bannerError = resetErr.message ?: "Could not send password reset email."
+            }
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -103,21 +246,21 @@ fun AuthScreen(
                 painter = painterResource(id = R.drawable.eduu_auth_banner),
                 contentDescription = "EDUU learning hero artwork",
                 contentScale = ContentScale.Crop,
-                alpha = 0.52f,
+                alpha = 0.46f,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(310.dp)
+                    .height(230.dp)
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(310.dp)
+                    .height(230.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
                                 EduuInk.copy(alpha = 0.55f),
                                 Color.Transparent,
-                                EduuInk.copy(alpha = 0.92f)
+                                EduuInk.copy(alpha = 0.94f)
                             )
                         )
                     )
@@ -126,27 +269,35 @@ fun AuthScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 22.dp)
-                    .height(266.dp),
+                    .padding(horizontal = 24.dp, vertical = 18.dp)
+                    .height(194.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 EduuLogoBadge(appName = "EDUU", darkSurface = true)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Learn Smart.\nশিখুন সহজ ও সুন্দরভাবে।",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        text = when (mode) {
+                            AuthMode.LOGIN -> "Welcome back"
+                            AuthMode.REGISTER -> "Create Student Account"
+                            AuthMode.FORGOT_PASSWORD -> "Reset Your Password"
+                        },
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White
                     )
                     Text(
-                        text = "Structured courses, nested chapters, HD YouTube lessons, and offline PDF notes — all in one app.",
+                        text = when (mode) {
+                            AuthMode.LOGIN -> "Sign in with your email and password to access courses."
+                            AuthMode.REGISTER -> "শিখুন সহজ ও সুন্দরভাবে। Start learning in seconds."
+                            AuthMode.FORGOT_PASSWORD -> "We will email you a secure link to reset your password."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.82f)
+                        color = Color.White.copy(alpha = 0.84f)
                     )
                 }
             }
         }
 
-        // Main Sign-In Card
+        // Main Auth Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -166,52 +317,220 @@ fun AuthScreen(
                         .padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = "Sign in to your EDUU account",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Use your Google account for instant, verified access to free courses. Authorized admins automatically see both Admin and Student dashboards.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (mode != AuthMode.LOGIN) {
+                        TextButton(
+                            onClick = { switchMode(AuthMode.LOGIN) },
+                            enabled = !isLoading,
+                            modifier = Modifier.testTag("auth_back_to_login")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to login",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Back to Login")
+                        }
+                    }
 
-                    if (errorMessage != null) {
+                    if (bannerError != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = errorMessage!!,
+                                text = bannerError!!,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(12.dp)
+                                modifier = Modifier
+                                    .padding(12.dp)
+                                    .testTag("auth_error_banner")
                             )
+                        }
+                    }
+
+                    if (bannerSuccess != null) {
+                        Surface(
+                            color = EduuEmeraldSoft,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = EduuEmerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = bannerSuccess!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EduuInk,
+                                    modifier = Modifier.testTag("auth_success_banner")
+                                )
+                            }
+                        }
+                    }
+
+                    if (mode == AuthMode.REGISTER) {
+                        OutlinedTextField(
+                            value = fullName,
+                            onValueChange = {
+                                fullName = it
+                                fullNameError = null
+                            },
+                            label = { Text("Full Name") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Person, contentDescription = null)
+                            },
+                            singleLine = true,
+                            isError = fullNameError != null,
+                            supportingText = fullNameError?.let { err -> { Text(err) } },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Next
+                            ),
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("register_name_input")
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = {
+                            email = it
+                            emailError = null
+                        },
+                        label = { Text("Email Address") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Email, contentDescription = null)
+                        },
+                        singleLine = true,
+                        isError = emailError != null,
+                        supportingText = emailError?.let { err -> { Text(err) } },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = if (mode == AuthMode.FORGOT_PASSWORD) ImeAction.Done else ImeAction.Next
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { if (mode == AuthMode.FORGOT_PASSWORD) submitPasswordReset() }
+                        ),
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_email_input")
+                    )
+
+                    if (mode != AuthMode.FORGOT_PASSWORD) {
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                passwordError = null
+                            },
+                            label = { Text("Password") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Lock, contentDescription = null)
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showPassword = !showPassword },
+                                    modifier = Modifier.testTag("toggle_password_visibility")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showPassword) "Hide password" else "Show password"
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            isError = passwordError != null,
+                            supportingText = passwordError?.let { err -> { Text(err) } },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = if (mode == AuthMode.REGISTER) ImeAction.Next else ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { if (mode == AuthMode.LOGIN) submitLogin() }
+                            ),
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_password_input")
+                        )
+                    }
+
+                    if (mode == AuthMode.REGISTER) {
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = {
+                                confirmPassword = it
+                                confirmPasswordError = null
+                            },
+                            label = { Text("Confirm Password") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Lock, contentDescription = null)
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showConfirmPassword = !showConfirmPassword },
+                                    modifier = Modifier.testTag("toggle_confirm_password_visibility")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showConfirmPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showConfirmPassword) "Hide confirm password" else "Show confirm password"
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showConfirmPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            isError = confirmPasswordError != null,
+                            supportingText = confirmPasswordError?.let { err -> { Text(err) } },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { submitRegistration() }
+                            ),
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("register_confirm_password_input")
+                        )
+                    }
+
+                    if (mode == AuthMode.LOGIN) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                            TextButton(
+                                onClick = { switchMode(AuthMode.FORGOT_PASSWORD) },
+                                enabled = !isLoading,
+                                modifier = Modifier.testTag("forgot_password_button")
+                            ) {
+                                Text("Forgot Password")
+                            }
                         }
                     }
 
                     Button(
                         onClick = {
-                            errorMessage = null
-                            isLoading = true
-                            GoogleAuthHelper.onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                scope = scope,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    onAuthSuccess()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                onAuthCancelled = {
-                                    isLoading = false
-                                }
-                            )
+                            when (mode) {
+                                AuthMode.LOGIN -> submitLogin()
+                                AuthMode.REGISTER -> submitRegistration()
+                                AuthMode.FORGOT_PASSWORD -> submitPasswordReset()
+                            }
                         },
                         enabled = !isLoading,
                         shape = RoundedCornerShape(14.dp),
@@ -219,7 +538,13 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
-                            .testTag("google_sign_in_button")
+                            .testTag(
+                                when (mode) {
+                                    AuthMode.LOGIN -> "login_submit_button"
+                                    AuthMode.REGISTER -> "register_submit_button"
+                                    AuthMode.FORGOT_PASSWORD -> "reset_password_submit_button"
+                                }
+                            )
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
@@ -228,18 +553,52 @@ fun AuthScreen(
                                 strokeWidth = 2.dp
                             )
                             Spacer(Modifier.width(12.dp))
-                            Text("Signing in...", style = MaterialTheme.typography.labelLarge)
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.AccountCircle,
-                                contentDescription = "Google sign in",
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
                             Text(
-                                text = "Continue with Google",
+                                text = when (mode) {
+                                    AuthMode.LOGIN -> "Signing in..."
+                                    AuthMode.REGISTER -> "Creating account..."
+                                    AuthMode.FORGOT_PASSWORD -> "Sending reset link..."
+                                },
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        } else {
+                            Text(
+                                text = when (mode) {
+                                    AuthMode.LOGIN -> "Login"
+                                    AuthMode.REGISTER -> "Create Account"
+                                    AuthMode.FORGOT_PASSWORD -> "Send Reset Link"
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
+                        }
+                    }
+
+                    if (mode == AuthMode.LOGIN) {
+                        OutlinedButton(
+                            onClick = { switchMode(AuthMode.REGISTER) },
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("create_new_account_button")
+                        ) {
+                            Text(
+                                text = "Create New Account",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
+
+                    if (mode == AuthMode.REGISTER) {
+                        TextButton(
+                            onClick = { switchMode(AuthMode.LOGIN) },
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("already_have_account_button")
+                        ) {
+                            Text("Already have an account? Login")
                         }
                     }
 
@@ -256,7 +615,7 @@ fun AuthScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Secured by Firebase Auth & Firestore Rules",
+                            text = "Email & Password Auth • Role-Protected Firestore",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -264,46 +623,6 @@ fun AuthScreen(
                     }
                 }
             }
-
-            // Platform Highlights
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "What's inside EDUU",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    FeatureBullet(Icons.Default.FolderCopy, "Unlimited Nested Course Folders & Chapters")
-                    FeatureBullet(Icons.Default.PlayCircle, "Embedded YouTube HD Video Player")
-                    FeatureBullet(Icons.Default.PictureAsPdf, "Google Drive PDF Viewer & Offline Downloads")
-                    FeatureBullet(Icons.Default.CheckCircle, "Zero-Cost Firebase Spark Architecture")
-                }
-            }
         }
-    }
-}
-
-@Composable
-private fun FeatureBullet(icon: ImageVector, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = EduuPrimary,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

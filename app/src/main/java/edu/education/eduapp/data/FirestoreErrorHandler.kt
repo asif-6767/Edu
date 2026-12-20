@@ -1,8 +1,7 @@
 package edu.education.eduapp.data
 
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -24,7 +23,7 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
         ?: exception
 
     val currentUser = try {
-        Firebase.auth.currentUser
+        EduuFirebaseInitializer.getAppOrNull()?.let { FirebaseAuth.getInstance(it).currentUser }
     } catch (_: Exception) {
         null
     }

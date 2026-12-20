@@ -45,21 +45,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.R
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import edu.education.eduapp.data.AdminRecord
 import edu.education.eduapp.data.Course
+import edu.education.eduapp.data.EduuFirebaseInitializer
 import edu.education.eduapp.data.EduuLocalDatabase
+import edu.education.eduapp.data.FirebaseInitState
 import edu.education.eduapp.data.UiState
 import edu.education.eduapp.data.VideoLesson
 import edu.education.eduapp.repository.AdminRepository
@@ -75,7 +73,8 @@ import edu.education.eduapp.ui.admin.AdminSettingsScreen
 import edu.education.eduapp.ui.admin.AdminStudentsScreen
 import edu.education.eduapp.ui.auth.AuthScreen
 import edu.education.eduapp.ui.auth.BannedAccountScreen
-import edu.education.eduapp.ui.auth.GoogleAuthHelper
+import edu.education.eduapp.ui.auth.EmailAuthHelper
+import edu.education.eduapp.ui.auth.FirebaseConfigErrorScreen
 import edu.education.eduapp.ui.auth.RoleChooserScreen
 import edu.education.eduapp.ui.courses.CourseDetailsScreen
 import edu.education.eduapp.ui.courses.CoursesScreen
@@ -91,6 +90,7 @@ import edu.education.eduapp.utils.PdfDownloadManager
 import edu.education.eduapp.viewmodel.AdminViewModel
 import edu.education.eduapp.viewmodel.CourseBrowserViewModel
 import edu.education.eduapp.viewmodel.StudentViewModel
+import kotlinx.coroutines.launch
 
 private enum class StudentTab(
     val label: String,
@@ -124,41 +124,88 @@ private sealed interface StudentOverlay {
 
 @Composable
 fun EduuAppRoot() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    var initState by remember { mutableStateOf(EduuFirebaseInitializer.initialize(context)) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    when (val state = initState) {
+        is FirebaseInitState.MissingApiKey -> {
+            FirebaseConfigErrorScreen(
+                message = state.message,
+                isMissingApiKey = true,
+                onRetry = { initState = EduuFirebaseInitializer.initialize(context) }
+            )
+            return
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
 
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        key(user.uid) {
-            AuthenticatedEduuShell(user = user)
+        is FirebaseInitState.Error -> {
+            FirebaseConfigErrorScreen(
+                message = state.message,
+                isMissingApiKey = false,
+                onRetry = { initState = EduuFirebaseInitializer.initialize(context) }
+            )
+            return
+        }
+
+        FirebaseInitState.Uninitialized -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            return
+        }
+
+        is FirebaseInitState.Ready -> {
+            val auth = remember(state.app) { EduuFirebaseInitializer.getAuth() }
+            val db = remember(state.app) { EduuFirebaseInitializer.getFirestore() }
+            EduuAuthorizedContent(auth = auth, db = db)
         }
     }
 }
 
 @Composable
-private fun AuthenticatedEduuShell(user: FirebaseUser) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+private fun EduuAuthorizedContent(
+    auth: FirebaseAuth,
+    db: FirebaseFirestore
+) {
+    var currentUser by remember(auth) { mutableStateOf(auth.currentUser) }
+    var isRegistering by remember { mutableStateOf(false) }
 
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null || isRegistering) {
+        AuthScreen(
+            auth = auth,
+            db = db,
+            onRegistrationStateChanged = { registering -> isRegistering = registering },
+            onAuthSuccess = { currentUser = auth.currentUser }
+        )
+    } else {
+        key(user.uid) {
+            AuthenticatedEduuShell(user = user, auth = auth, db = db)
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedEduuShell(
+    user: FirebaseUser,
+    auth: FirebaseAuth,
+    db: FirebaseFirestore
+) {
     val studentVm: StudentViewModel = viewModel(
         key = "student_${user.uid}",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                 val dao = EduuLocalDatabase.getInstance(app).downloadedPdfDao()
                 StudentViewModel(
-                    repository = EduuRepository(db),
+                    repository = EduuRepository(db = db, auth = auth),
                     pdfDownloadManager = PdfDownloadManager(app, dao),
                     downloadedPdfsFlow = dao.observeAll(),
                     currentUserId = user.uid
@@ -182,11 +229,12 @@ private fun AuthenticatedEduuShell(user: FirebaseUser) {
     var workspaceMode by remember(user.uid) { mutableStateOf<WorkspaceMode?>(null) }
 
     val performLogout: () -> Unit = {
-        GoogleAuthHelper.signOut(credentialManager = credentialManager, scope = scope)
+        EmailAuthHelper.signOut(auth)
     }
 
     // Check ban status BEFORE granting access to student/admin content
-    if (profile?.banned == true && !isActiveAdmin) {
+    val isBanned = profile?.banned == true || profile?.status.equals("banned", ignoreCase = true)
+    if (isBanned && !isActiveAdmin) {
         BannedAccountScreen(
             contactEmail = settings.contactEmail,
             onLogout = performLogout
@@ -226,6 +274,8 @@ private fun AuthenticatedEduuShell(user: FirebaseUser) {
             if (adm != null && adm.isActiveAdmin) {
                 AdminShell(
                     uid = user.uid,
+                    auth = auth,
+                    db = db,
                     adminRecord = adm,
                     onSwitchToStudent = { workspaceMode = WorkspaceMode.STUDENT }
                 )
@@ -237,6 +287,8 @@ private fun AuthenticatedEduuShell(user: FirebaseUser) {
         WorkspaceMode.STUDENT -> {
             StudentShell(
                 user = user,
+                auth = auth,
+                db = db,
                 studentVm = studentVm,
                 isActiveAdmin = isActiveAdmin,
                 adminRecord = adminRecord,
@@ -252,6 +304,8 @@ private fun AuthenticatedEduuShell(user: FirebaseUser) {
 @Composable
 private fun StudentShell(
     user: FirebaseUser,
+    auth: FirebaseAuth,
+    db: FirebaseFirestore,
     studentVm: StudentViewModel,
     isActiveAdmin: Boolean,
     adminRecord: AdminRecord?,
@@ -259,6 +313,7 @@ private fun StudentShell(
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val profileState by studentVm.userProfile.collectAsStateWithLifecycle()
@@ -430,6 +485,12 @@ private fun StudentShell(
                                     onDeleteDownloadedPdf = { studentVm.deleteDownloadedPdf(it) },
                                     onOpenAnnouncements = { pushOverlay(StudentOverlay.Announcements) },
                                     onOpenAdminDashboard = onOpenAdminDashboard,
+                                    onSendPasswordReset = { email, onDone ->
+                                        scope.launch {
+                                            val res = EmailAuthHelper.sendPasswordReset(auth = auth, email = email)
+                                            onDone(res)
+                                        }
+                                    },
                                     onShowMessage = { studentVm.showMessage(it) },
                                     onLogout = onLogout
                                 )
@@ -467,9 +528,7 @@ private fun StudentShell(
                                 key = "browser_${user.uid}_${overlay.courseId}",
                                 factory = viewModelFactory {
                                     initializer {
-                                        val app = checkNotNull(this[APPLICATION_KEY])
-                                        val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                                        CourseBrowserViewModel(EduuRepository(db), overlay.courseId)
+                                        CourseBrowserViewModel(EduuRepository(db = db, auth = auth), overlay.courseId)
                                     }
                                 }
                             )
@@ -515,9 +574,7 @@ private fun StudentShell(
                                 key = "browser_${user.uid}_${overlay.courseId}",
                                 factory = viewModelFactory {
                                     initializer {
-                                        val app = checkNotNull(this[APPLICATION_KEY])
-                                        val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                                        CourseBrowserViewModel(EduuRepository(db), overlay.courseId)
+                                        CourseBrowserViewModel(EduuRepository(db = db, auth = auth), overlay.courseId)
                                     }
                                 }
                             )
@@ -552,6 +609,8 @@ private fun StudentShell(
 @Composable
 private fun AdminShell(
     uid: String,
+    auth: FirebaseAuth,
+    db: FirebaseFirestore,
     adminRecord: AdminRecord,
     onSwitchToStudent: () -> Unit
 ) {
@@ -559,11 +618,9 @@ private fun AdminShell(
         key = "admin_${uid}_${adminRecord.role}",
         factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                 AdminViewModel(
-                    adminRepository = AdminRepository(db),
-                    eduuRepository = EduuRepository(db),
+                    adminRepository = AdminRepository(db = db, auth = auth),
+                    eduuRepository = EduuRepository(db = db, auth = auth),
                     isOwner = adminRecord.isOwnerRole
                 )
             }

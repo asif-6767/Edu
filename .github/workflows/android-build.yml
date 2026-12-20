@@ -39,20 +39,6 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Ensure google-services.json exists
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
-            else
-              echo "ERROR: app/google-services.json is missing. Add its contents as the GOOGLE_SERVICES_JSON GitHub Actions secret or place it at app/google-services.json in the repository."
-              exit 1
-            fi
-          fi
-
       - name: Ensure debug.keystore exists for CI
         run: |
           if [ ! -f debug.keystore ]; then
@@ -130,21 +116,6 @@ jobs:
           "$SDKMANAGER" --install "platform-tools"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-
-      - name: Ensure google-services.json exists
-        if: steps.secrets_check.outputs.enabled == 'true'
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
-            else
-              echo "ERROR: app/google-services.json is missing. Add its contents as the GOOGLE_SERVICES_JSON GitHub Actions secret or place it at app/google-services.json in the repository."
-              exit 1
-            fi
-          fi
 
       - name: Decode keystore and build signed release APK
         if: steps.secrets_check.outputs.enabled == 'true'

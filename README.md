@@ -8,9 +8,10 @@ EDUU is a complete native Android application built with **Kotlin**, **Jetpack C
 
 - **UI:** Jetpack Compose + Material 3 (English & Bengali typography via bundled `Plus Jakarta Sans` + `Hind Siliguri`).
 - **State & Architecture:** MVVM + Repository Pattern + Kotlin Coroutines & Flow.
-- **Database:** Cloud Firestore (named database configured in `app/src/main/res/values/firebase_applet_config.xml`).
-- **Authentication:** Firebase Authentication with **Google Sign-In (Jetpack Credential Manager)**.
-  > **Note on Auth Providers:** This AI Studio environment provisions Google Sign-In automatically. If you also want Email/Password registration, login, and password reset in your standalone Firebase project, enable **Email/Password** in Firebase Console → Authentication → Sign-in method.
+- **Database:** Cloud Firestore (default database for project `eduu-1f3b2`).
+- **Firebase Initialization:** Programmatic via `FirebaseOptions.Builder()` and `FirebaseApp.initializeApp()` in `EduuFirebaseInitializer` — **no `google-services.json` and no Google Services Gradle plugin required**. Configure `FIREBASE_API_KEY` via the **Secrets panel in AI Studio** (`.env`) to connect at runtime.
+- **Authentication:** Firebase Authentication with **Email & Password only** (registration, login, session persistence, and password reset email). Google Sign-In is completely removed.
+  > **Firebase Console Setup:** Enable **Email/Password** in Firebase Console → Authentication → Sign-in method.
 - **Local PDF Metadata:** Room (`DownloadedPdfEntity`) stores metadata for downloaded PDF files stored privately inside `filesDir/pdfs/` (no broad storage permissions required).
 - **Zero-Cost Media Hosting:** No Firebase Storage, Cloud Functions, or paid APIs are used.
   - Course thumbnails & banners: HTTPS image URLs.
@@ -23,9 +24,9 @@ EDUU is a complete native Android application built with **Kotlin**, **Jetpack C
 
 No user is ever granted admin rights automatically, and no client code can promote an account to `owner`.
 
-1. Launch the EDUU app and sign in with your first Google account.
+1. Launch the EDUU app and register your first account using Email & Password.
 2. Open **Profile** and tap the **Firebase UID** card to copy your UID.
-3. Open **Firebase Console → Firestore Database** (select your configured database ID).
+3. Open **Firebase Console → Firestore Database** for project `eduu-1f3b2`.
 4. Create a collection named `admins` (if it does not exist).
 5. Create a document with **Document ID = `<YOUR_FIREBASE_UID>`** and fields:
    - `userId` (string): `<YOUR_FIREBASE_UID>`
@@ -44,7 +45,7 @@ Once logged in as `owner`, you can add/edit/disable `admin` and `editor` account
 ## 3. Firestore Schema & Security Rules
 
 Collections (see `firebase-blueprint.json` and `firestore.rules`):
-- `users/{uid}` — Student profile (`userId`, `name`, `email`, `photoUrl`, `phone`, `bio`, `banned`, timestamps)
+- `users/{uid}` — Student profile (`userId`, `name`, `email`, `photoUrl`, `phone`, `bio`, `role`: `"student"`, `status`: `"active"` / `"banned"`, `banned`, timestamps)
 - `users/{uid}/enrollments/{courseId}` — Student free enrollments & resume lesson (`lastLessonId`, `lastLessonTitle`)
 - `admins/{uid}` — Verified admin role records (`role`: `owner` / `admin` / `editor`, `active`)
 - `banners/{bannerId}` — Auto-sliding home carousel banners (`COURSE` or `URL` target)
@@ -57,8 +58,8 @@ Collections (see `firebase-blueprint.json` and `firestore.rules`):
 
 ### Security Rule Highlights
 - Default deny (`match /{document=**} { allow read, write: if false; }`).
-- Users cannot modify `banned`, `email`, `userId`, or create `admins/{uid}`.
-- Only active verified admins can manage banners, courses, folders, lessons, PDFs, announcements, settings, and ban/unban users.
+- Users cannot modify `role`, `status`, `banned`, `email`, `userId`, or create `admins/{uid}`. Public registration always enforces `role == 'student'` and `status == 'active'`.
+- Only active verified admins can manage banners, courses, folders, lessons, PDFs, announcements, settings, and ban/unban users (never escalating roles).
 - Only verified `owner` accounts can manage non-owner admins.
 - Students can only read published courses, and must be **enrolled + not banned** to access folders, videos, or PDFs.
 - Banned accounts are blocked synchronously by Firestore Rules (not only in the UI).
@@ -84,8 +85,8 @@ FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
 
 The workflow at `.github/workflows/android-build.yml`:
 1. Runs on every push to `main` and manual `workflow_dispatch`.
-2. Sets up JDK 21 and Android SDK.
-3. Validates `app/google-services.json`, runs unit tests, lint checks, and builds `app-debug.apk`.
+2. Sets up JDK 21 and the runner's preinstalled Android SDK (`sdkmanager`).
+3. Generates a temporary CI-only `debug.keystore` if missing, runs unit tests, lint checks, and builds `app-debug.apk` — **no `google-services.json` or Firebase GitHub secrets required**.
 4. Uploads `eduu-debug-apk` as a downloadable artifact.
 
 ### Optional Signed Release Build Secrets
