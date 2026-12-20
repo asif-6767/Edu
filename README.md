@@ -85,12 +85,12 @@ FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
 
 The workflow at `.github/workflows/android-build.yml`:
 1. Runs on every push to `main` and manual `workflow_dispatch`.
-2. Sets up JDK 21 and the runner's preinstalled Android SDK (`sdkmanager`).
-3. Generates a temporary CI-only `debug.keystore` if missing, runs unit tests, lint checks, and builds `app-debug.apk` — **no `google-services.json` or Firebase GitHub secrets required**.
-4. Uploads `eduu-debug-apk` as a downloadable artifact.
+2. Requires **only one** GitHub Actions repository secret: `FIREBASE_API_KEY` (added under **Settings → Secrets and variables → Actions**). No `google-services.json` or other Firebase secrets are required.
+3. Fails immediately if `FIREBASE_API_KEY` is missing or empty, and never prints the secret value in logs.
+4. Sets up JDK 21 and the runner's preinstalled Android SDK (`sdkmanager`), generates a temporary CI-only `debug.keystore` if missing, runs unit tests, lint checks, builds `app-debug.apk`, verifies `BuildConfig.FIREBASE_API_KEY` is populated, and uploads `eduu-debug-apk` as a downloadable artifact.
 
 ### Optional Signed Release Build Secrets
-Add these repository secrets in GitHub → Settings → Secrets and variables → Actions before running a manual `workflow_dispatch`:
+Add these repository secrets only if you want to trigger an optional signed release build via manual `workflow_dispatch`:
 - `ANDROID_KEYSTORE_BASE64` (upload keystore using key alias `upload`)
 - `ANDROID_KEYSTORE_PASSWORD`
 - `ANDROID_KEY_PASSWORD`

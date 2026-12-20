@@ -24,12 +24,21 @@ android {
       val envFile = rootProject.file(".env")
       if (envFile.exists()) envFile.inputStream().use { load(it) }
     }
-    val rawFirebaseApiKey = (envProps.getProperty("FIREBASE_API_KEY")
-      ?: System.getenv("FIREBASE_API_KEY")
+    val rawFirebaseApiKey = (providers.environmentVariable("FIREBASE_API_KEY").orNull
+      ?.takeIf { it.isNotBlank() }
+      ?: envProps.getProperty("FIREBASE_API_KEY")
       ?: "")
       .trim()
       .removeSurrounding("\"")
       .removeSurrounding("'")
+    val isInvalidFirebaseKey = rawFirebaseApiKey.isEmpty() ||
+      rawFirebaseApiKey.equals("MY_FIREBASE_API_KEY", ignoreCase = true)
+    if (isInvalidFirebaseKey && providers.environmentVariable("GITHUB_ACTIONS").orNull == "true") {
+      throw GradleException(
+        "FIREBASE_API_KEY GitHub Actions secret is missing, empty, or still set to a placeholder. " +
+          "Add FIREBASE_API_KEY in GitHub -> Settings -> Secrets and variables -> Actions and re-run the workflow."
+      )
+    }
     val escapedFirebaseApiKey = rawFirebaseApiKey
       .replace("\\", "\\\\")
       .replace("\"", "\\\"")

@@ -9,10 +9,21 @@ jobs:
   build-debug:
     name: Validate, Test & Build Debug APK
     runs-on: ubuntu-latest
+    env:
+      FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify FIREBASE_API_KEY secret is configured
+        run: |
+          KEY_TRIMMED="$(printf '%s' "${FIREBASE_API_KEY:-}" | tr -d '[:space:]')"
+          if [ -z "$KEY_TRIMMED" ] || [ "$KEY_TRIMMED" = "MY_FIREBASE_API_KEY" ]; then
+            echo "::error::FIREBASE_API_KEY GitHub Actions secret is missing or empty. Add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          echo "FIREBASE_API_KEY secret is present (value hidden)."
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -63,6 +74,23 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
+      - name: Verify BuildConfig includes FIREBASE_API_KEY
+        run: |
+          BUILD_CONFIG="app/build/generated/source/buildConfig/debug/com/example/BuildConfig.java"
+          if [ ! -f "$BUILD_CONFIG" ]; then
+            echo "::error::Generated BuildConfig.java was not found at $BUILD_CONFIG"
+            exit 1
+          fi
+          if ! grep -qE 'FIREBASE_API_KEY[[:space:]]*=[[:space:]]*"[^"]+"' "$BUILD_CONFIG"; then
+            echo "::error::BuildConfig.FIREBASE_API_KEY is empty. Refusing to upload an unconfigured APK."
+            exit 1
+          fi
+          if grep -q 'MY_FIREBASE_API_KEY' "$BUILD_CONFIG"; then
+            echo "::error::BuildConfig.FIREBASE_API_KEY contains a placeholder value. Refusing to upload APK."
+            exit 1
+          fi
+          echo "Verified BuildConfig.FIREBASE_API_KEY is populated (value hidden)."
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -75,17 +103,12 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch'
     needs: build-debug
+    env:
+      FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          java-version: "21"
-          distribution: "temurin"
-          cache: "gradle"
 
       - name: Check release signing secrets
         id: secrets_check
@@ -100,6 +123,24 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "Release signing secrets not set — skipping signed release build."
           fi
+
+      - name: Verify FIREBASE_API_KEY secret is configured
+        if: steps.secrets_check.outputs.enabled == 'true'
+        run: |
+          KEY_TRIMMED="$(printf '%s' "${FIREBASE_API_KEY:-}" | tr -d '[:space:]')"
+          if [ -z "$KEY_TRIMMED" ] || [ "$KEY_TRIMMED" = "MY_FIREBASE_API_KEY" ]; then
+            echo "::error::FIREBASE_API_KEY GitHub Actions secret is missing or empty."
+            exit 1
+          fi
+          echo "FIREBASE_API_KEY secret is present (value hidden)."
+
+      - name: Set up JDK 21
+        if: steps.secrets_check.outputs.enabled == 'true'
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: "gradle"
 
       - name: Accept Android SDK licenses
         if: steps.secrets_check.outputs.enabled == 'true'
@@ -129,6 +170,16 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleRelease --stacktrace
           rm -f "$KEYSTORE_PATH"
+
+      - name: Verify release BuildConfig includes FIREBASE_API_KEY
+        if: steps.secrets_check.outputs.enabled == 'true'
+        run: |
+          BUILD_CONFIG="app/build/generated/source/buildConfig/release/com/example/BuildConfig.java"
+          if [ ! -f "$BUILD_CONFIG" ] || ! grep -qE 'FIREBASE_API_KEY[[:space:]]*=[[:space:]]*"[^"]+"' "$BUILD_CONFIG" || grep -q 'MY_FIREBASE_API_KEY' "$BUILD_CONFIG"; then
+            echo "::error::Release BuildConfig.FIREBASE_API_KEY is missing or placeholder."
+            exit 1
+          fi
+          echo "Verified release BuildConfig.FIREBASE_API_KEY is populated (value hidden)."
 
       - name: Upload Signed Release APK
         if: steps.secrets_check.outputs.enabled == 'true'

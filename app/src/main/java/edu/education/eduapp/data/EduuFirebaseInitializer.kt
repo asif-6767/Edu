@@ -74,7 +74,6 @@ object EduuFirebaseInitializer {
                     .build()
 
                 val app = FirebaseApp.initializeApp(appContext, options)
-                    ?: FirebaseApp.getInstance()
                 val ready = FirebaseInitState.Ready(app)
                 currentState = ready
                 Log.i(TAG, "Firebase initialized programmatically for project ${EduuFirebaseConfig.PROJECT_ID}")
