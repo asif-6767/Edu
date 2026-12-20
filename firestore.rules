@@ -1,0 +1,435 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Helper Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwnerUid(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'admin', 'editor'];
+    }
+
+    function isOwnerAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    function isNotBanned() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.banned == false
+      );
+    }
+
+    function isEnrolled(courseId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)/enrollments/$(courseId));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // ---- Entity Validation Helpers ----
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.banned is bool &&
+        isOptionalString(data, 'photoUrl', 600) &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'bio', 400) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.userId is string && data.userId == adminId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.role in ['admin', 'editor'] &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBanner(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isOptionalString(data, 'description', 300) &&
+        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1000 &&
+        data.targetType in ['URL', 'COURSE'] &&
+        data.targetValue is string && data.targetValue.size() >= 1 && data.targetValue.size() <= 1000 &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCourse(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.shortDescription is string && data.shortDescription.size() <= 260 &&
+        data.description is string && data.description.size() <= 4000 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1000 &&
+        data.features is list && data.features.size() <= 15 &&
+        (data.features.size() == 0 || data.features[0] is string) &&
+        data.lessonCount is int && data.lessonCount >= 0 && data.lessonCount <= 100000 &&
+        data.folderCount is int && data.folderCount >= 0 && data.folderCount <= 100000 &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.published is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFolder(data, courseId) {
+      return data.courseId is string && data.courseId == courseId &&
+        data.parentId is string && data.parentId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        isOptionalString(data, 'description', 600) &&
+        isOptionalString(data, 'thumbnailUrl', 1000) &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.published is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLesson(data, courseId) {
+      return data.courseId is string && data.courseId == courseId &&
+        data.folderId is string && data.folderId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.youtubeUrl is string && data.youtubeUrl.size() >= 5 && data.youtubeUrl.size() <= 500 &&
+        data.youtubeVideoId is string && data.youtubeVideoId.size() >= 6 && data.youtubeVideoId.size() <= 32 &&
+        isOptionalString(data, 'thumbnailUrl', 1000) &&
+        isOptionalString(data, 'description', 1500) &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.published is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMaterial(data, courseId) {
+      return data.courseId is string && data.courseId == courseId &&
+        data.folderId is string && data.folderId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.driveUrl is string && data.driveUrl.size() >= 5 && data.driveUrl.size() <= 1000 &&
+        isOptionalString(data, 'description', 1000) &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.published is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEnrollment(data, uid, courseId) {
+      return data.userId is string && data.userId == uid &&
+        data.courseId is string && data.courseId == courseId &&
+        data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 140 &&
+        isOptionalString(data, 'courseThumbnailUrl', 1000) &&
+        isOptionalString(data, 'courseCategory', 80) &&
+        isOptionalString(data, 'lastLessonId', 128) &&
+        isOptionalString(data, 'lastLessonTitle', 160) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.published is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppSettings(data) {
+      return data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 60 &&
+        isOptionalString(data, 'logoUrl', 1000) &&
+        isOptionalString(data, 'contactEmail', 150) &&
+        isOptionalString(data, 'contactPhone', 40) &&
+        isOptionalString(data, 'supportUrl', 500) &&
+        isOptionalString(data, 'aboutText', 2000) &&
+        isOptionalString(data, 'homeGreeting', 120) &&
+        isOptionalString(data, 'homeBannerNote', 200) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // ---- Users Collection ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwnerUid(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwnerUid(userId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().banned == false &&
+        incoming().keys().hasAll(['userId', 'name', 'email', 'banned', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'email', 'photoUrl', 'phone', 'bio', 'banned', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt && (
+          // Student self-edit: cannot modify banned/email/userId/createdAt
+          (isOwnerUid(userId) &&
+            isNotBanned() &&
+            incoming().banned == existing().banned &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl', 'phone', 'bio', 'updatedAt'])) ||
+          // Admin management: can toggle banned status and update profile metadata
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['banned', 'name', 'phone', 'bio', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      // ---- Student Enrollments Subcollection ----
+      match /enrollments/{courseId} {
+        allow get: if isValidId(courseId) && (isOwnerUid(userId) || isAdmin());
+        allow list: if isOwnerUid(userId) || isAdmin();
+
+        allow create: if isSignedIn() &&
+          isValidId(courseId) &&
+          isOwnerUid(userId) &&
+          isNotBanned() &&
+          incoming().keys().hasAll(['userId', 'courseId', 'courseTitle', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'courseId', 'courseTitle', 'courseThumbnailUrl', 'courseCategory', 'lastLessonId', 'lastLessonTitle', 'createdAt', 'updatedAt']) &&
+          isValidEnrollment(incoming(), userId, courseId) &&
+          exists(/databases/$(database)/documents/courses/$(courseId)) &&
+          get(/databases/$(database)/documents/courses/$(courseId)).data.published == true;
+
+        allow update: if isSignedIn() &&
+          isValidId(courseId) &&
+          isValidEnrollment(incoming(), userId, courseId) &&
+          incoming().userId == existing().userId &&
+          incoming().courseId == existing().courseId &&
+          incoming().createdAt == existing().createdAt && (
+            (isOwnerUid(userId) &&
+              isNotBanned() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['lastLessonId', 'lastLessonTitle', 'updatedAt'])) ||
+            isAdmin()
+          );
+
+        allow delete: if isValidId(courseId) && isAdmin();
+      }
+    }
+
+    // Admin-only collection group read access for live dashboard count() aggregations
+    match /{path=**}/enrollments/{courseId} {
+      allow read: if isAdmin();
+    }
+
+    match /{path=**}/lessons/{lessonId} {
+      allow read: if isAdmin();
+    }
+
+    // ---- Admins Collection (Bootstrap first owner manually in Firestore Console) ----
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwnerUid(adminId) || isOwnerAdmin());
+      allow list: if isOwnerAdmin();
+
+      // Only an existing active Owner can add admins with role 'admin' or 'editor' (never self-promote to 'owner')
+      allow create: if isOwnerAdmin() &&
+        isValidId(adminId) &&
+        incoming().keys().hasAll(['userId', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        isValidAdminRecord(incoming(), adminId);
+
+      // Owner can edit/disable non-owner admins; cannot modify owner role via client
+      allow update: if isOwnerAdmin() &&
+        isValidId(adminId) &&
+        existing().role != 'owner' &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidAdminRecord(incoming(), adminId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'role', 'active', 'updatedAt']);
+
+      allow delete: if isOwnerAdmin() &&
+        isValidId(adminId) &&
+        existing().role != 'owner';
+    }
+
+    // ---- Banners Collection ----
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId) && (
+        isAdmin() || (isSignedIn() && isNotBanned() && existing().active == true)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().active == true);
+
+      allow create: if isAdmin() &&
+        isValidId(bannerId) &&
+        incoming().keys().hasAll(['title', 'imageUrl', 'targetType', 'targetValue', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'description', 'imageUrl', 'targetType', 'targetValue', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
+        isValidBanner(incoming());
+
+      allow update: if isAdmin() &&
+        isValidId(bannerId) &&
+        isValidBanner(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'imageUrl', 'targetType', 'targetValue', 'sortOrder', 'active', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(bannerId);
+    }
+
+    // ---- Courses Collection ----
+    match /courses/{courseId} {
+      allow get: if isValidId(courseId) && (
+        isAdmin() || (isSignedIn() && isNotBanned() && existing().published == true)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().published == true);
+
+      allow create: if isAdmin() &&
+        isValidId(courseId) &&
+        incoming().keys().hasAll(['title', 'shortDescription', 'description', 'category', 'thumbnailUrl', 'features', 'lessonCount', 'folderCount', 'sortOrder', 'published', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'shortDescription', 'description', 'category', 'thumbnailUrl', 'features', 'lessonCount', 'folderCount', 'sortOrder', 'published', 'createdAt', 'updatedAt']) &&
+        isValidCourse(incoming());
+
+      allow update: if isAdmin() &&
+        isValidId(courseId) &&
+        isValidCourse(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'shortDescription', 'description', 'category', 'thumbnailUrl', 'features', 'lessonCount', 'folderCount', 'sortOrder', 'published', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(courseId);
+
+      // ---- Nested Folders Subcollection ----
+      match /folders/{folderId} {
+        allow get: if isValidId(courseId) && isValidId(folderId) && (
+          isAdmin() || (isSignedIn() && isNotBanned() && isEnrolled(courseId) && existing().published == true)
+        );
+        allow list: if isAdmin() || (isSignedIn() && isNotBanned() && isEnrolled(courseId) && existing().published == true);
+
+        allow create: if isAdmin() &&
+          isValidId(courseId) && isValidId(folderId) &&
+          exists(/databases/$(database)/documents/courses/$(courseId)) &&
+          incoming().keys().hasAll(['courseId', 'parentId', 'title', 'sortOrder', 'published', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['courseId', 'parentId', 'title', 'description', 'thumbnailUrl', 'sortOrder', 'published', 'createdAt', 'updatedAt']) &&
+          isValidFolder(incoming(), courseId);
+
+        allow update: if isAdmin() &&
+          isValidId(courseId) && isValidId(folderId) &&
+          isValidFolder(incoming(), courseId) &&
+          incoming().courseId == existing().courseId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['parentId', 'title', 'description', 'thumbnailUrl', 'sortOrder', 'published', 'updatedAt']);
+
+        allow delete: if isAdmin() && isValidId(courseId) && isValidId(folderId);
+      }
+
+      // ---- Video Lessons Subcollection ----
+      match /lessons/{lessonId} {
+        allow get: if isValidId(courseId) && isValidId(lessonId) && (
+          isAdmin() || (isSignedIn() && isNotBanned() && isEnrolled(courseId) && existing().published == true)
+        );
+        allow list: if isAdmin() || (isSignedIn() && isNotBanned() && isEnrolled(courseId) && existing().published == true);
+
+        allow create: if isAdmin() &&
+          isValidId(courseId) && isValidId(lessonId) &&
+          exists(/databases/$(database)/documents/courses/$(courseId)) &&
+          incoming().keys().hasAll(['courseId', 'folderId', 'title', 'youtubeUrl', 'youtubeVideoId', 'sortOrder', 'published', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['courseId', 'folderId', 'title', 'youtubeUrl', 'youtubeVideoId', 'thumbnailUrl', 'description', 'sortOrder', 'published', 'createdAt', 'updatedAt']) &&
+          isValidLesson(incoming(), courseId);
+
+        allow update: if isAdmin() &&
+          isValidId(courseId) && isValidId(lessonId) &&
+          isValidLesson(incoming(), courseId) &&
+          incoming().courseId == existing().courseId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'title', 'youtubeUrl', 'youtubeVideoId', 'thumbnailUrl', 'description', 'sortOrder', 'published', 'updatedAt']);
+
+        allow delete: if isAdmin() && isValidId(courseId) && isValidId(lessonId);
+      }
+
+      // ---- PDF Materials Subcollection ----
+      match /materials/{materialId} {
+        allow get: if isValidId(courseId) && isValidId(materialId) && (
+          isAdmin() || (isSignedIn() && isNotBanned() && isEnrolled(courseId) && existing().published == true)
+        );
+        allow list: if isAdmin() || (isSignedIn() && isNotBanned() && isEnrolled(courseId) && existing().published == true);
+
+        allow create: if isAdmin() &&
+          isValidId(courseId) && isValidId(materialId) &&
+          exists(/databases/$(database)/documents/courses/$(courseId)) &&
+          incoming().keys().hasAll(['courseId', 'folderId', 'title', 'driveUrl', 'sortOrder', 'published', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['courseId', 'folderId', 'title', 'driveUrl', 'description', 'sortOrder', 'published', 'createdAt', 'updatedAt']) &&
+          isValidMaterial(incoming(), courseId);
+
+        allow update: if isAdmin() &&
+          isValidId(courseId) && isValidId(materialId) &&
+          isValidMaterial(incoming(), courseId) &&
+          incoming().courseId == existing().courseId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'title', 'driveUrl', 'description', 'sortOrder', 'published', 'updatedAt']);
+
+        allow delete: if isAdmin() && isValidId(courseId) && isValidId(materialId);
+      }
+    }
+
+    // ---- Announcements Collection ----
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (
+        isAdmin() || (isSignedIn() && existing().published == true)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().published == true);
+
+      allow create: if isAdmin() &&
+        isValidId(announcementId) &&
+        incoming().keys().hasAll(['title', 'body', 'category', 'published', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'body', 'category', 'published', 'createdAt', 'updatedAt']) &&
+        isValidAnnouncement(incoming());
+
+      allow update: if isAdmin() &&
+        isValidId(announcementId) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'published', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // ---- Dynamic App Settings ----
+    match /settings/{settingId} {
+      allow get: if settingId == 'app' && isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        settingId == 'app' &&
+        incoming().keys().hasAll(['appName', 'updatedAt']) &&
+        incoming().keys().hasOnly(['appName', 'logoUrl', 'contactEmail', 'contactPhone', 'supportUrl', 'aboutText', 'homeGreeting', 'homeBannerNote', 'updatedAt']) &&
+        isValidAppSettings(incoming());
+      allow delete: if false;
+    }
+  }
+}

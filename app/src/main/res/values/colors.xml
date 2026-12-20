@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="eduu_ink">#FF0F172A</color>
+    <color name="eduu_primary">#FF1D4ED8</color>
+    <color name="eduu_emerald">#FF059669</color>
+    <color name="eduu_surface">#FFF8FAFC</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

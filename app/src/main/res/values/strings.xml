@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">EDUU</string>
+    <string name="exam_coming_soon">Coming Soon</string>
+    <string name="exam_subtitle">Live mock tests, chapter quizzes, and instant rankings are coming soon.</string>
+    <string name="enroll_now">Enroll Now</string>
+    <string name="enrolled_watch_classes">এনরোল করার পর থেকে ক্লাস দেখুন</string>
+    <string name="sign_in_with_google">Continue with Google</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_courses">Courses</string>
+    <string name="nav_exam">Exam</string>
+    <string name="nav_profile">Profile</string>
+    <string name="admin_dashboard">ADMIN DASHBOARD</string>
+    <string name="student_dashboard">STUDENT DASHBOARD</string>
+    <string name="open_pdf">OPEN</string>
+    <string name="download_pdf">DOWNLOAD</string>
+    <string name="downloaded_pdfs">Downloaded PDFs</string>
+    <string name="my_courses">My Courses</string>
+    <string name="edit_profile">Edit Profile</string>
+    <string name="logout">Logout</string>
+</resources>
